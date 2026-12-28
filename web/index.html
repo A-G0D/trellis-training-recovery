@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trellis · Experiment desk</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <div class="brand"><svg width="34" height="34" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3">
+      <path d="M3 10L16 3 29 10 16 17Z M3 16L16 23 29 16 M3 22L16 29 29 22"/></svg>Trellis</div>
+    <span class="brand-note">Experiment desk</span>
+    <div id="workers" role="status">Connecting…</div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="titlebar">
+    <div><div class="overline">Classification &nbsp; / &nbsp; UCI Wine</div><h1>Experiments</h1></div>
+    <div class="buttons">
+      <a class="button" download href="/metrics.csv">↓ Export CSV</a>
+      <button class="primary" id="new">＋ New run</button>
+    </div>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <div class="layout">
+    <aside>
+      <div class="sidehead"><h2>Run history</h2><span id="count"></span></div>
+      <label for="filter" class="sr">Filter by state</label>
+      <select id="filter"><option value="">All states</option><option>Running</option><option>Queued</option><option>Done</option><option>Failed</option><option>Cancelled</option></select>
+      <div id="history"></div>
+    </aside>
+    <section id="detail" aria-label="Experiment details"></section>
+  </div>
+  <footer>Wine &nbsp;·&nbsp; S. Aeberhard &amp; M. Forina, 1992 &nbsp;·&nbsp; UCI Machine Learning Repository &nbsp;·&nbsp; CC BY 4.0</footer>
+</main>
+<dialog id="dialog" aria-labelledby="heading">
+  <form id="form">
+    <div class="row"><h2 id="heading">New experiment</h2><button type="button" id="close" aria-label="Close">×</button></div>
+    <p>Train softmax and Gaussian naïve Bayes on the same 133 samples. Compare both on 45 held-out wines.</p>
+    <label>Split seed <input name="seed" required type="number" min="0" max="65535" value="42"></label>
+    <small>0–65535. Repeat a seed to reuse the same holdout.</small>
+    <label>Softmax epochs <input name="epochs" required type="number" min="50" max="4000" value="400"></label>
+    <small>50–4000 full passes. Checkpoints every 50 epochs.</small>
+    <label>L2 penalty <input name="penalty" required type="number" min="0" max="1" step="any" value="0.01"></label>
+    <small>0–1. The intercept is unpenalized.</small>
+    <label>CPU seconds per attempt <input name="cpu" required type="number" min="1" max="10" value="5"></label>
+    <small>1–10 seconds. A low limit can end training early.</small>
+    <p id="formError" role="alert"></p>
+    <button class="primary" id="submit">Queue experiment →</button>
+  </form>
+</dialog>
+</body>
+</html>
