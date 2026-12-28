@@ -1,6 +1,11 @@
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 
 from scheduler import Scheduler, GRAPH, ACTIVE, DATA, digest, validate
@@ -120,3 +125,61 @@ class Queue(unittest.TestCase):
         self.q = Scheduler(self.folder)
         self.q.tick()
         self.assertTrue(all(r["state"] == "cancelled" for r in self.q.snapshot()["runs"]))
+
+    def durable_run(self, rid):
+        # Independent reader sees only fully committed transactions.
+        with closing(sqlite3.connect(Path(self.folder) / "ledger.sqlite")) as db:
+            return json.loads(db.execute("SELECT body FROM runs WHERE id=?", (rid,)).fetchone()[0])
+
+    def test_launch_gap_consumes_attempt(self):
+        rid = self.q.submit(SPEC)
+        for count in (1, 2):
+            with patch.object(self.q, "launch", side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    self.q.tick()
+            split = self.durable_run(rid)["jobs"]["split"]
+            self.assertEqual(split["state"], "running")
+            self.assertEqual(len(split["attempts"]), count)
+            self.q.close()
+            self.q = Scheduler(self.folder)
+        self.q.tick()
+        self.assertFalse(self.q.children)
+        self.assertEqual(self.q.get(rid)["jobs"]["split"]["error"], "Retry limit")
+
+    def test_cancel_durable_before_cleanup(self):
+        rid = self.q.submit(SPEC)
+        self.q.tick()
+        child = self.q.children[rid, "split"]
+        close = child.close
+
+        def check():
+            try:
+                self.assertEqual(self.durable_run(rid)["state"], "cancelled")
+            finally:
+                close()
+
+        with patch.object(child, "close", side_effect=check) as cleanup:
+            self.assertTrue(self.q.cancel(rid))
+            cleanup.assert_called_once()
+        self.assertFalse(self.q.cancel(rid))
+
+    def test_terminal_replay_legacy_and_rollback(self):
+        rid = self.q.submit(SPEC)
+        stale = self.q.get(rid)
+        final = self.until(rid)
+        self.assertEqual(final["state"], "done")
+        # Emulate the original ledger schema without the new outcome index.
+        with self.q.db:
+            self.q.db.execute("DROP TABLE outcomes")
+        self.q.close()
+        self.q = Scheduler(self.folder)
+        with self.q.db:
+            self.q.save(final)
+        with self.assertRaisesRegex(RuntimeError, "terminal outcome"):
+            with self.q.db:
+                orphan = self.q.put(b"uncommitted result")
+                self.q.save(stale)
+        with self.assertRaises(KeyError):
+            self.q.blob(orphan)
+        self.assertEqual(self.durable_run(rid), final)
+        self.assertEqual(self.q.db.execute("SELECT count(*) FROM outcomes").fetchone()[0], 5)

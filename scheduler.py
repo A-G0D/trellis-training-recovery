@@ -19,6 +19,8 @@ DATA = "6be6b1203f3d51df0b553a70e57b8a723cd405683958204f96d23d7cd6aea659"
 GRAPH = {"split": [], "gaussian": ["split"], "softmax": ["split"],
          "score": ["split", "gaussian", "softmax"]}
 ACTIVE = {"queued", "running"}
+TERMINAL = {"done", "failed", "cancelled", "blocked"}
+MAX_ATTEMPTS = 2
 MAX_RUNS = 256
 
 
@@ -107,12 +109,20 @@ class Scheduler:
         PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, body BLOB);
         CREATE TABLE IF NOT EXISTS blobs(hash TEXT PRIMARY KEY, data BLOB);
+        CREATE TABLE IF NOT EXISTS outcomes(
+            run_id INTEGER NOT NULL, stage TEXT NOT NULL, state TEXT NOT NULL,
+            checksum TEXT NOT NULL, PRIMARY KEY(run_id, stage)
+        );
         """)
         try:
             with self.db:
                 if self.put((ROOT / "data/wine.data").read_bytes()) != DATA:
                     raise RuntimeError("Wine data digest mismatch")
-                for r in self.runs(active=True):
+                for r in self.runs():
+                    # Backfill older ledgers and check previously committed decisions.
+                    self._record_outcomes(r)
+                    if r["state"] not in ACTIVE:
+                        continue
                     for j in r["jobs"].values():
                         if j["state"] == "running":
                             self.interrupt(j, "restart")
@@ -143,7 +153,24 @@ class Scheduler:
             sql += " WHERE json_extract(CAST(body AS TEXT),'$.state') IN ('running','queued')"
         return [json.loads(b) for b, in self.db.execute(sql + " ORDER BY id")]
 
+    def _record_outcomes(self, run):
+        # An identical replay is harmless. A changed or reopened terminal result
+        # must roll back the whole transaction, including any new artifact.
+        rid = run["id"]
+        if run["jobs"].keys() != GRAPH.keys():
+            raise RuntimeError("Incomplete stage set")
+        existing = {k: (s, h) for k, s, h in self.db.execute(
+            "SELECT stage, state, checksum FROM outcomes WHERE run_id=?", (rid,))}
+        for name, record in [*run["jobs"].items(), ("@run", run)]:
+            if name in existing:
+                if existing[name] != (record["state"], digest(encode(record))):
+                    raise RuntimeError("Attempted to change a terminal outcome")
+            elif record["state"] in TERMINAL:
+                self.db.execute("INSERT INTO outcomes VALUES (?,?,?,?)",
+                                (rid, name, record["state"], digest(encode(record))))
+
     def save(self, run):
+        self._record_outcomes(run)
         self.db.execute("UPDATE runs SET body=? WHERE id=?", (encode(run), run["id"]))
 
     def submit(self, spec):
@@ -172,7 +199,7 @@ class Scheduler:
 
     def interrupt(self, j, reason):
         self.finish(j, reason)
-        if len(j["attempts"]) < 2:
+        if len(j["attempts"]) < MAX_ATTEMPTS:
             j.update(state="queued", ready=time.time())
         else:
             j.update(state="failed", error="Retry limit")
@@ -211,12 +238,18 @@ class Scheduler:
             req.update(train=artifact("split")["train"], checkpoint=checkpoint)
         return req
 
-    def launch(self, r, stage):
+    @staticmethod
+    def reserve(r, stage):
         j = r["jobs"][stage]
+        if j["state"] != "queued" or len(j["attempts"]) >= MAX_ATTEMPTS:
+            raise RuntimeError("Invalid attempt reservation")
         now = time.time()
         j["attempts"].append(dict(start=now, queue=max(0, now - j["ready"]),
                                   resume=j.get("epoch", 0)))
         r["state"] = j["state"] = "running"
+
+    def launch(self, r, stage):
+        j = r["jobs"][stage]
         try:
             self.children[r["id"], stage] = Child(self.payload(r, stage), r["spec"]["cpu"])
         except (OSError, ValueError, KeyError) as exc:
@@ -224,6 +257,8 @@ class Scheduler:
             j.update(state="failed", error=str(exc) if isinstance(exc, ValueError)
                      else "Worker or artifact unavailable")
             self.settle(r)
+            with self.db:
+                self.save(r)
 
     def poll(self, r, stage):
         key = (r["id"], stage)
@@ -264,33 +299,45 @@ class Scheduler:
         return True
 
     def tick(self):
-        with self.lock, self.db:
+        with self.lock:
             active = {r["id"]: r for r in self.runs(active=True)}
-            changed = set()
-            for rid, stage in list(self.children):
-                if self.poll(active[rid], stage):
-                    changed.add(rid)
+            with self.db:
+                changed = set()
+                for rid, stage in list(self.children):
+                    if self.poll(active[rid], stage):
+                        changed.add(rid)
+                for rid in changed:
+                    self.save(active[rid])
+
             ready = sorted((j["ready"], rid, stage) for rid, r in active.items()
                            for stage, j in r["jobs"].items() if j["state"] == "queued")
             for _, rid, stage in ready[:self.slots - len(self.children)]:
+                # Persist before spawning. A crash in the gap consumes an attempt
+                # conservatively and cannot create an uncounted training process.
+                with self.db:
+                    self.reserve(active[rid], stage)
+                    self.save(active[rid])
                 self.launch(active[rid], stage)
-                changed.add(rid)
-            for rid in changed:
-                self.save(active[rid])
 
     def cancel(self, rid):
-        with self.lock, self.db:
+        with self.lock:
             r = self.get(rid)
             if r["state"] not in ACTIVE:
                 return False
+            stopping = []
             for k, j in r["jobs"].items():
                 if j["state"] == "running":
-                    self.children.pop((rid, k)).close()
+                    stopping.append((rid, k))
                     self.finish(j, "cancelled")
                 if j["state"] in ACTIVE | {"waiting"}:
                     j["state"] = "cancelled"
             r.update(state="cancelled", end=time.time())
-            self.save(r)
+            # No concurrent poll can finalize while we hold the lock. Persist
+            # first so a crash during cleanup will never resurrect the run.
+            with self.db:
+                self.save(r)
+            for key in stopping:
+                self.children.pop(key).close()
             return True
 
     def get(self, rid):

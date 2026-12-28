@@ -49,7 +49,7 @@ training. The state directory and installed source must be trusted.
    cultivar labels 1–3. Compare both models on the same split. Repeatedly
    choosing settings from these scores makes the holdout a validation set.
 
-## Measured example
+## Original single-slot measurement
 
 [Recorded run](measurements.json) on Linux, CPython 3.12.14 with one worker,
 seed 42, 400 epochs, L2 0.01 and a 5 CPU-second cap per attempt.
@@ -85,6 +85,56 @@ waits for launched attempts, so concurrent waiting can exceed wall time.
 Interrupted attempt elapsed time includes downtime until detection. Reported
 durations use system timestamps and assume a stable system clock. The live
 wall watchdog uses a monotonic clock.
+
+## Concurrent recovery at the commit boundary
+
+A stage and the enclosing run each get one terminal decision. The ledger
+keys it by run ID and stage (or `@run`) and stores the state and SHA-256
+of the terminal record. The same SQLite transaction stores the artifact,
+updates the run and records the decision. Repeating an identical decision
+is harmless. An attempt to change it aborts the transaction. Opening an
+older ledger backfills these decisions for existing terminal records.
+
+This is exactly-once **durable outcome** per accepted run and stage. A worker
+can repeat computation after a crash and submitting the same parameters
+twice still creates two runs. Attempt reservations commit before process
+creation. A crash between reservation and launch consumes one attempt,
+even if the worker never starts. Cancellation commits before cleanup while
+the scheduler lock excludes finalization. The API acknowledges cancellation
+after stopping the children. A request interrupted before its commit can
+be retried by run ID.
+
+[Two-slot observations](recovery.json) use the same default run as above
+alongside seed 7 with 1200 epochs, L2 0.01 and the same 5-second CPU cap.
+The clean pair finished in 1415.11 ms. Each row is a separate trial.
+
+| SIGKILL point | Other training job | Dispatch after kill | Both terminal after kill | Pair wall time |
+| --- | --- | ---: | ---: | ---: |
+| Before model commit | Resumed at epoch 300 | 81.78 ms | 1056.97 ms | 1614.27 ms |
+| After score commit | Resumed at epoch 350 | 71.25 ms | 953.41 ms | 1538.03 ms |
+| Before score commit | Cancelled after restart | 73.41 ms | 107.18 ms | 689.41 ms |
+| Before model commit twice | Retry limit reached | No third attempt | 64.51 ms | 721.20 ms |
+
+The test driver pauses a real scheduler in a test subclass after the
+artifact, run and terminal decision have been written inside the open
+transaction, or immediately after the scoring tick commits. Another
+training process is live. The driver kills the scheduler, reaps the
+sibling as a Linux child subreaper and checks the ledger independently
+before starting the regular server. Across five kills it observed five
+sibling SIGKILL exits within 1.99–2.34 ms and no remaining children.
+Dispatch measures kill request to durable retry reservation start,
+including reaping, inspection and server startup. The repeated-crash
+row measures from the second kill. Pair wall time spans first submission
+to both terminal states, including interruptions.
+
+Uncommitted artifacts disappeared before restart. Replaying them matched
+the clean digests. The committed score retained its single attempt.
+The two recovery trials each matched all eight artifacts and both metric
+sets from the clean pair. Cancellation persisted on a further restart.
+Two interruptions while finalizing the same model exhausted both active
+training jobs, leaving both scores blocked. These tests cover process
+death on one Linux host, with one observation per scenario. They do not
+simulate power loss or storage device failure.
 
 ## Persistence and bounds
 
@@ -128,11 +178,13 @@ worker SHA-256, Python version and normalized parameters.
 ```sh
 python3 -m unittest -v
 python3 -m tests.measure
+python3 -m tests.recovery
 python3 -m tests.reference
 python3 -m tests.browser
 ```
 
-The first two commands need only the runtime. Measurement launches a
+The first three commands need only the Linux runtime. Run the recovery
+harness in its own interpreter so it can reap its isolated process tree. Measurement launches a
 temporary server, kills that process and compares actual artifacts. Add
 `--export recovered.zip` to keep the recovered run. The independent numerical
 check uses NumPy 2.3.5, SciPy 1.17.0 and scikit-learn 1.8.0 to check held-out
