@@ -59,8 +59,9 @@ seed 42, 400 epochs, L2 0.01 and a 5 CPU-second cap per attempt.
 | Gaussian NB | 44/45 | 97.78% | 0.9771 | 0.03541 |
 | Softmax | 44/45 | 97.78% | 0.9771 | 0.06282 |
 
-Both missed the same sample. The Gaussian baseline assigned better average
-log probability to the true labels. One small split cannot establish an
+Both predicted class 3 for one class 2 sample. Gaussian NB missed zero-based
+source row 70 and softmax missed row 68. The Gaussian baseline assigned
+better average log probability to the true labels. One small split cannot establish an
 overall winner.
 
 | Scenario | Wall time (ms) | Initial wait (ms) | Sum of waits (ms) |

@@ -32,3 +32,12 @@ class Models(unittest.TestCase):
             score = w.evaluate(m, train[:1])
             self.assertAlmostEqual(score["log_loss"], math.log(3))
             self.assertAlmostEqual(score["macro_f1"], 1/3)
+
+    def test_recorded_holdout_errors(self):
+        d = w.split(RAW, 42)
+        baseline = w.gaussian(d["train"])
+        candidate = w.softmax(d["train"], 400, .01)
+        for model, expected_row in [(baseline, 70), (candidate, 68)]:
+            predictions = w.evaluate(model, d["test"])["predictions"]
+            self.assertEqual([r[:3] for r in predictions if r[1] != r[2]],
+                             [[expected_row, 1, 2]])

@@ -30,6 +30,8 @@ def check(seed, epochs, penalty):
     for m, p in [(w.gaussian(train), baseline), (w.softmax(train, epochs, penalty), candidate)]:
         s = w.evaluate(m, test)
         pred = p.argmax(axis=1)
+        expected = np.column_stack(([r[0] for r in test], truth, pred))
+        np.testing.assert_array_equal([r[:3] for r in s["predictions"]], expected)
         np.testing.assert_allclose([r[3] for r in s["predictions"]], p, rtol=0, atol=1e-12)
         np.testing.assert_array_equal(s["confusion"], confusion_matrix(truth, pred))
         np.testing.assert_allclose(
