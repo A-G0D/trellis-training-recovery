@@ -1,0 +1,63 @@
+{
+  "spec": {
+    "seed": 42,
+    "epochs": 400,
+    "penalty": 0.01,
+    "cpu": 5
+  },
+  "slots": 1,
+  "engine": {
+    "python": "3.12.14",
+    "worker": "a9312fce931790e28870abbb208a1ef5ddc0bc4af7a21a93956d4f7538b80f75"
+  },
+  "fingerprint": "fd1b21a5942ef7a470aef4f9c6017c37064e44955fb27459521c9253107e5356",
+  "data": "6be6b1203f3d51df0b553a70e57b8a723cd405683958204f96d23d7cd6aea659",
+  "artifacts": {
+    "gaussian": "3ac8847d1e7819cba58c23cb4bb8398fe609eea00df0781a9729aed32156b830",
+    "score": "4dc9b536eda984074663c3b9197b02f0791e5880ff579f1df598a8f8556f37ba",
+    "softmax": "06c8780f0d38e6ca1919e95ee81ca90fcff7192583dc193b8be022989ba2826a",
+    "split": "bec695f7384ffdb9af353f52f04155908055b8d47749356f903ea20218226ce3"
+  },
+  "metrics": {
+    "gaussian": {
+      "accuracy": 0.9777777777777777,
+      "log_loss": 0.035408043349730516,
+      "macro_f1": 0.9771428571428572
+    },
+    "softmax": {
+      "accuracy": 0.9777777777777777,
+      "log_loss": 0.06281789560571288,
+      "macro_f1": 0.9771428571428572
+    }
+  },
+  "clean": {
+    "wall_ms": 501.29,
+    "sum_queue_ms": 71.42,
+    "split_wait_ms": 26.61
+  },
+  "burst": [
+    {
+      "wall_ms": 1301.76,
+      "sum_queue_ms": 942.79,
+      "split_wait_ms": 29.56
+    },
+    {
+      "wall_ms": 1334.18,
+      "sum_queue_ms": 1370.16,
+      "split_wait_ms": 51.15
+    },
+    {
+      "wall_ms": 1368.1,
+      "sum_queue_ms": 1719.4,
+      "split_wait_ms": 84.44
+    }
+  ],
+  "recovered": {
+    "wall_ms": 589.7,
+    "sum_queue_ms": 66.02,
+    "split_wait_ms": 30.15,
+    "resumed_epoch": 150,
+    "kill_to_dispatch_ms": 62.43,
+    "kill_to_done_ms": 325.92
+  }
+}
